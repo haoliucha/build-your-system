@@ -15,6 +15,7 @@ from .source_health import JsonlSource, host_health
 INJECTION_TAGS = ("recommended_plugins", "environment_context", "skill", "system-reminder",
                   "task-notification", "permissions_instructions", "permissions", "turn_aborted")
 SKILL_CALL = re.compile(r"\[\$(?P<name>[\w:-]+)\]\(")
+VAULT_PATH = re.compile(r"(?:10-Projects|30-Resources/assets)/[^\s\"'\\\\]+")
 
 
 def _user_text(raw) -> str:
@@ -89,6 +90,7 @@ def collect(target_date: date, *, home: Path, vault: Path | None = None) -> Repo
     sources = {key: JsonlSource(home / key) for key in ("sessions", "archived_sessions", "history.jsonl")}
     metadata = {}
     candidates = []
+    touched = defaultdict(list)
 
     def add(session, timestamp, raw, representation, path, line, message_id=""):
         local = to_local(timestamp)
@@ -119,6 +121,11 @@ def collect(target_date: date, *, home: Path, vault: Path | None = None) -> Repo
                             or payload.get("thread_source") == "subagent"
                             or bool(payload.get("parent_thread_id")),
                         })
+                elif row.get("type") == "response_item" and payload.get("type") in {"function_call", "custom_tool_call"}:
+                    local = to_local(row.get("timestamp"))
+                    if session and local and local.date() == target_date:
+                        arguments = payload.get("arguments") or payload.get("input") or ""
+                        touched[str(session)].extend(VAULT_PATH.findall(str(arguments)))
                 elif row.get("type") == "response_item" and payload.get("role") == "user":
                     add(session, row.get("timestamp"), payload.get("content"), "response_item", path, number, payload.get("id", ""))
                 elif row.get("type") == "event_msg" and payload.get("type") == "user_message":
@@ -146,6 +153,10 @@ def collect(target_date: date, *, home: Path, vault: Path | None = None) -> Repo
     grouped = defaultdict(list)
     for event in timeline:
         grouped[event.session_id].append(event)
+    # Codex 的工具调用不按消息配对，读写路径记在会话首条消息上。
+    for session, paths in touched.items():
+        if grouped.get(session):
+            grouped[session][0].touched = paths
     sessions = [{"id": session, "name": rows[0].session_name, "project": rows[0].project,
                  "cwd": rows[0].cwd, "origin": "codex-local",
                  "time_range": f"{rows[0].time}-{rows[-1].time}", "messages": len(rows), "files": [],

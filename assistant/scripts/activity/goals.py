@@ -17,6 +17,8 @@ from .common import Event, Report, clean_excerpt, repo_root, to_local, worktree_
 IDLE_GAP_MIN = 30
 TAIL_MIN = 5
 MATCH_THRESHOLD = 3.0
+# 遗留 MIT 和回退来的旧 MIT 不是当天的计划：只看目标语句，且一个词撞上（如 Hidawn）不算关联。
+STRICT_MATCH_THRESHOLD = 7.0
 ROUTINE_GOALS = set(COMMAND_GOALS.values())
 ROUTINE_COMMANDS = {command.rsplit(":", 1)[-1] for command in COMMAND_GOALS}
 AUX_GOAL = "自动化辅助会话"
@@ -84,12 +86,18 @@ def mit_score(mit: dict[str, Any], label: str, content: str = "") -> float:
     return score
 
 
+def _mit_matches(detail: dict[str, Any], label: str, content: str) -> bool:
+    if detail.get("carried") or detail.get("stale"):
+        return mit_score(detail, label) >= STRICT_MATCH_THRESHOLD
+    return mit_score(detail, label, content) >= MATCH_THRESHOLD
+
+
 def explicit_goal(event: Event) -> str | None:
     """Return the goal a message explicitly switches to, if any."""
     if event.command:
         if event.command in COMMAND_GOALS:
             return COMMAND_GOALS[event.command]
-        if event.command.rsplit(":", 1)[-1] == "goal" and not event.content.startswith("/"):
+        if event.command.rsplit(":", 1)[-1] == "goal" and not event.content.startswith("/") and event.content.strip().lower() != "clear":
             return clean_excerpt(event.content, 40)
         return None
     for pattern in GOAL_SWITCH_PATTERNS:
@@ -169,10 +177,17 @@ def _parent_event(aux_events: list[Event], human_events: list[Event]) -> Event |
     return None
 
 
-def attach_goals(report: Report, mit: dict[str, Any] | None = None) -> Report:
-    """Fill goals / flow / unplanned / goal_meta and extend mit and sessions in place."""
+def attach_goals(report: Report, mit: dict[str, Any] | None = None, resolver: Any = None) -> Report:
+    """Fill goals / flow / unplanned / goal_meta and extend mit and sessions in place.
+
+    With a resolver, MIT and flow rows also get their project (see activity.projects).
+    """
     mit = mit or {"details": [], "source": [], "completed": []}
     details = mit.get("details", [])
+    if resolver:
+        resolver.note_sessions(report.sessions)
+        for detail in details:
+            detail["project"] = resolver.project_of_mit(detail)
     by_session: dict[tuple[str, str], list[Event]] = {}
     for event in report.timeline:
         by_session.setdefault((event.origin, event.session_id), []).append(event)
@@ -237,8 +252,11 @@ def attach_goals(report: Report, mit: dict[str, Any] | None = None) -> Report:
         # 显式切换的段只按目标语句匹配，避免收尾消息里顺带提到的版本号把计划外工作算进 MIT。
         content = "" if row["explicit"] else " ".join(event.content for event in row["events"])
         routine = is_routine(row["goal"])
+        # 标题提到 o-review 不等于在做回顾：在代码仓库里、又不是命令本身，就是在开发它。
+        if routine and resolver and row["goal"] not in ROUTINE_GOALS and row["events"] and resolver.repo_of(row["events"][0].cwd):
+            routine = False
         row["mit_match"] = [] if routine else [
-            detail["title"] for detail in details if mit_score(detail, label, content) >= MATCH_THRESHOLD
+            detail["title"] for detail in details if _mit_matches(detail, label, content)
         ]
         row["category"] = "routine" if routine else ("mit" if row["mit_match"] else "unplanned")
         all_events = row["events"] + row["aux_events"]
@@ -269,6 +287,20 @@ def attach_goals(report: Report, mit: dict[str, Any] | None = None) -> Report:
             "aux_sessions": len(row["aux_sessions"]),
             "aux_messages": len(row["aux_events"]),
         })
+        if resolver:
+            human = [event.cwd for event in events] or [event.cwd for event in base]
+            attribution = {"project": "日常", "source": "routine", "candidates": []} if row["category"] == "routine" else resolver.attribute(
+                title=row["session"],
+                cwds=human,
+                touched=[path for event in row["events"] + row["aux_events"] for path in event.touched],
+                domain=row["domain"],
+                mit_projects=[detail.get("project") for detail in details if detail["title"] in row["mit_match"]],
+            )
+            report.flow[-1].update(
+                project=attribution["project"],
+                project_source=attribution["source"],
+                project_candidates=attribution["candidates"],
+            )
 
     goals: dict[str, dict[str, Any]] = {}
     for row in ordered_rows:
@@ -321,16 +353,18 @@ def attach_goals(report: Report, mit: dict[str, Any] | None = None) -> Report:
                 other for row in matched for other in row["mit_match"] if other != detail["title"]
             )),
         })
-    done = sum(1 for detail in details if detail["status"] == "done")
+    planned = [detail for detail in details if not detail.get("carried")]
+    done = sum(1 for detail in planned if detail["status"] == "done")
     report.mit.update({
         "date": report.mit.get("date") or (report.date if details else None),
+        "from_date": mit.get("from_date") or (report.date if details else None),
         "items": report.mit.get("items") or [detail["item"] for detail in details],
         "matched": [entry["item"] for entry in progress if entry["goals"]],
         "source": mit.get("source", []),
         "details": details,
         "completed": mit.get("completed", []),
         "progress": progress,
-        "completion": {"done": done, "total": len(details), "rate": f"{done}/{len(details)}" if details else None},
+        "completion": {"done": done, "total": len(planned), "rate": f"{done}/{len(planned)}" if planned else None},
     })
 
     for key, session in sessions.items():
@@ -352,6 +386,8 @@ def attach_goals(report: Report, mit: dict[str, Any] | None = None) -> Report:
             ],
         })
 
+    for event in report.timeline:
+        event.touched = []  # 读写路径只用于判定项目，不进输出。
     report.goal_meta = {
         "duration_method": DURATION_METHOD,
         "idle_gap_min": IDLE_GAP_MIN,

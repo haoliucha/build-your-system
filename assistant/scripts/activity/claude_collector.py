@@ -64,6 +64,26 @@ def _edited_paths(record: dict) -> set[str]:
     return paths
 
 
+VAULT_PATH_IN_COMMAND_RE = re.compile(r"(?:10-Projects|30-Resources/assets)/[^\s\"'\\\\]+")
+
+
+def _touched_paths(record: dict) -> list[str]:
+    """Paths an assistant record reads or writes, repeats kept: project attribution counts them."""
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    paths: list[str] = []
+    for item in content if isinstance(content, list) else ():
+        if not isinstance(item, dict) or item.get("type") != "tool_use":
+            continue
+        tool_input = item.get("input") or {}
+        for key in ("file_path", "notebook_path", "path"):
+            if isinstance(tool_input.get(key), str):
+                paths.append(tool_input[key])
+        if isinstance(tool_input.get("command"), str):
+            paths.extend(VAULT_PATH_IN_COMMAND_RE.findall(tool_input["command"]))
+    return paths
+
+
 def _session_name(custom_title: str | None, slug: str | None, session_id: str) -> str:
     return (custom_title or slug or session_id[:12]).strip()
 
@@ -138,6 +158,7 @@ def collect(target_date: date, *, home: Path, vault: Path | None = None) -> Repo
                 edited_at = to_local(record.get("timestamp"))
                 if edited_at and edited_at.date() == target_date:
                     last_candidate["files"].update(_edited_paths(record))
+                    last_candidate["touched"].extend(_touched_paths(record))
                 continue
             if record.get("type") != "user" or record.get("isMeta"):
                 continue
@@ -175,6 +196,7 @@ def collect(target_date: date, *, home: Path, vault: Path | None = None) -> Repo
                 "command": command,
                 "sidechain": bool(record.get("isSidechain")),
                 "files": set(),
+                "touched": [],
                 "titled": bool(metadata["custom_title"] or custom_title),
                 "automated": str(record.get("entrypoint") or "").startswith("sdk-"),
                 "turn_origin": record.get("turnOrigin"),
@@ -218,6 +240,7 @@ def collect(target_date: date, *, home: Path, vault: Path | None = None) -> Repo
             command=candidate["command"],
             domain=detect_domain(candidate["text"], [candidate["cwd"], *sorted(candidate["files"])], project_map),
             sidechain=candidate["sidechain"],
+            touched=candidate["touched"],
         )
         events.append(event)
         data = session_data.setdefault(candidate["session_id"], {

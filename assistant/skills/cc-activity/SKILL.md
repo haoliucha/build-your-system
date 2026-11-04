@@ -28,10 +28,14 @@ description: 分析指定日期的 Claude 与 Codex 活动，合并间隙日志�
    `sessions[].aux` 为 true 的自动化子会话（SDK 入口的安全审查等）不进时间线，只写一行
    「N 个自动化子会话已归并到对应目标」。
 5. 目标数据直接取脚本 JSON，不自行重算：`goals`（按目标分组）、`flow`（活动流水，每行一个
-   会话段）、`mit.progress` / `mit.completion`（MIT 关联与完成率）、`unplanned`（计划外）。
+   会话段）、`mit.progress` / `mit.completion`（MIT 关联与完成率）、`unplanned`（计划外）、
+   `project_board`（项目 × 计划 × 实际，复盘总表的数据）。`flow[]` 带 `project`、`project_source`、
+   `project_candidates`，判定规则见 o-review 2.3。
    会话按「会话标题 → 显式目标切换（`目标：…`、`Do this task here: “…”`、assistant 命令）」
    切段；MIT 来自 `50-GTD/active.md` 当日区块，归档后来自 `50-GTD/done.md` 中带
-   `MM-DD MIT` 标记的条目。
+   `MM-DD MIT` 标记的条目；当天没有就回退到最近一份（`mit.from_date` 标明），
+   `### MM-DD MIT 遗留` 的未完成项也算在内，并标 `carried`，不计完成率。
+   多天汇总加 `--since {起始日期}`。
 
 ## 输出
 

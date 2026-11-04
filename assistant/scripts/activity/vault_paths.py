@@ -73,6 +73,11 @@ PROJECT_DOMAINS = [
     ("biz/x", "#indie", "xStudio"),
     ("biz/haoliucha", "#media", "haoliucha"),
 ]
+# 还没有项目目录、资料在 30-Resources 的事项：(资料目录前缀, 项目名, now.md 主线标题里的别名)。
+# 建好 10-Projects/<项目> 后删掉对应条目即可。
+RESOURCE_PROJECTS = [
+    ("30-Resources/assets/收款", "支付", ("收款", "支付")),
+]
 PROJECT_PATHS_RE = re.compile(r"^项目路径[:：]\s*(?P<items>.+)$", re.MULTILINE)
 WORKTREE_RE = re.compile(r"/\.claude/worktrees/(?P<name>[^/]+)")
 

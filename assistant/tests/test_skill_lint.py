@@ -127,6 +127,18 @@ class AssistantSkillLintTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIn("memory-model", text, f"{path.relative_to(ASSISTANT)}:1: 缺少 memory-model")
 
+    def test_review_uses_single_board_structure(self):
+        review = SKILLS / "o-review" / "SKILL.md"
+        templates = SKILLS / "vault-structure" / "references" / "file-templates.md"
+        self.assert_no_matches(
+            [review, templates],
+            re.compile(r"MIT vs 实际|计划外产出|MIT 完成情况|### 🎯 项目进度|### 📝 活动流水"),
+            "复盘仍有旧四表",
+        )
+        text = templates.read_text(encoding="utf-8")
+        self.assertEqual(text.count("### 📊 项目 × 计划 × 实际"), 2, "手动和自动草稿要同一结构")
+        self.assertEqual(text.count("> [!note]- 活动流水明细"), 2)
+
     def test_standard_files_are_documented(self):
         from activity.vault_paths import STANDARD_FILES
 

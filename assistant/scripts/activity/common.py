@@ -94,6 +94,7 @@ class Event:
     domain: str = "#other"
     sidechain: bool = False
     goal: str = ""
+    touched: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -110,6 +111,7 @@ class Report:
     flow: list[dict[str, Any]] = field(default_factory=list)
     unplanned: list[dict[str, Any]] = field(default_factory=list)
     goal_meta: dict[str, Any] = field(default_factory=dict)
+    project_board: dict[str, Any] = field(default_factory=dict)
 
 
 def clean_excerpt(text: str, limit: int = 100) -> str:
@@ -214,7 +216,7 @@ def _mit_block(vault: Path, target: date) -> tuple[str | None, str]:
         if resolved != target:
             continue
         start = match.end()
-        next_heading = re.search(r"\n(?:---\s*\n|## )", content[start:])
+        next_heading = re.search(r"\n(?:---\s*\n|## |### \d{2}-\d{2} MIT 遗留)", content[start:])
         end = start + next_heading.start() if next_heading else len(content)
         return resolved.isoformat(), content[start:end]
     return None, ""
@@ -286,6 +288,7 @@ def parse_mit_details(vault: Path, target: date) -> dict[str, Any]:
             "status": status,
             "source": source,
             "notes": " ".join(notes),
+            "raw": text,
         })
         if source not in sources:
             sources.append(source)
@@ -301,12 +304,79 @@ def parse_mit_details(vault: Path, target: date) -> dict[str, Any]:
         done_lines = []
     for mark, text, notes in _task_blocks(done_lines):
         done_date = DONE_DATE_RE.search(text)
-        if mark.lower() != "x" or not done_date or done_date.group("date") != target.isoformat():
+        if mark.lower() != "x":
             continue
-        completed.append(_task_title(_clean_task(text)))
+        # MIT 标记认任务本身，不认完成日：11-01 的 MIT 可能 11-04 才勾掉。
         if marker.search(text) or any(marker.search(note) for note in notes):
             add(mark, text, notes, "done")
+        if done_date and done_date.group("date") == target.isoformat():
+            completed.append(_task_title(_clean_task(text)))
     return {"details": details, "source": sources, "completed": completed}
+
+
+CARRIED_HEADER_RE = re.compile(r"^### (?P<date>\d{2}-\d{2}) MIT 遗留.*$", re.MULTILINE)
+DONE_MIT_MARK_RE = re.compile(r"(?<!\d)(\d{2}-\d{2}) MIT")
+# MM-DD 没有年份，只回溯这么久，免得把明年的日期解析成去年的 MIT。
+MIT_LOOKBACK_DAYS = 90
+
+
+def _latest_mit_date(vault: Path, target: date) -> date | None:
+    """Most recent day up to target that has an MIT header or archived MIT marker."""
+    dates: list[date] = []
+    for relative, pattern in ((ACTIVE_FILE, MIT_HEADER_RE), (DONE_FILE, DONE_MIT_MARK_RE)):
+        try:
+            content = (vault / relative).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        for match in pattern.finditer(content):
+            try:
+                dates.append(resolve_short_date(match.group(1), target))
+            except ValueError:
+                continue
+    earlier = [value for value in dates if timedelta(0) <= target - value <= timedelta(days=MIT_LOOKBACK_DAYS)]
+    return max(earlier) if earlier else None
+
+
+def parse_review_mit(vault: Path, target: date) -> dict[str, Any]:
+    """MIT a review compares against: the day's own, else the latest earlier set, plus carried items.
+
+    MIT 不一定每天更新；当天没有就回退到最近一份（`from_date` 标明），`### MM-DD MIT 遗留`
+    小节里不晚于 target 的未完成项也算在内，并标 `carried`，不计完成率。
+    """
+    result = parse_mit_details(vault, target)
+    result["from_date"] = target.isoformat() if result["details"] else None
+    if not result["details"]:
+        latest = _latest_mit_date(vault, target)
+        if latest:
+            fallback = parse_mit_details(vault, latest)
+            for detail in fallback["details"]:
+                detail["stale"] = True
+            result.update(details=fallback["details"], source=fallback["source"],
+                          from_date=latest.isoformat() if fallback["details"] else None)
+    try:
+        content = (vault / ACTIVE_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return result
+    titles = {detail["title"] for detail in result["details"]}
+    for match in CARRIED_HEADER_RE.finditer(content):
+        try:
+            carried_date = resolve_short_date(match.group("date"), target)
+            if not timedelta(0) <= target - carried_date <= timedelta(days=MIT_LOOKBACK_DAYS):
+                continue
+        except ValueError:
+            continue
+        following = re.search(r"\n(?:---\s*\n|##+ )", content[match.end():])
+        block = content[match.end():match.end() + following.start()] if following else content[match.end():]
+        for mark, text, notes in _task_blocks(block.splitlines()):
+            title = _task_title(_clean_task(text))
+            if title and title not in titles:
+                titles.add(title)
+                result["details"].append({
+                    "title": title, "item": _clean_task(text), "status": "done" if mark.lower() == "x" else "open",
+                    "source": "active", "notes": " ".join(notes), "raw": text,
+                    "carried": match.group("date") if carried_date < target else False,
+                })
+    return result
 
 
 def parse_mit(vault: Path, target: date) -> list[str]:
@@ -454,7 +524,20 @@ def _render_goals(report: Report) -> list[str]:
             invested = f"~{entry['duration_min']} 分钟（{'、'.join(entry['goals'])}）" if entry["goals"] else "未见活动"
             shared = f"，与「{'、'.join(entry['shared_with'])}」共用会话" if entry.get("shared_with") else ""
             lines.append(f"- {status} {entry['item']} → {invested}{shared}")
+    if report.project_board:
+        lines.extend(render_board(report.project_board))
     if report.unplanned:
         lines.extend(["", "计划外："])
         lines.extend(f"- {goal['goal']} | {goal['time_range']} | ~{goal['duration_min']} 分钟" for goal in report.unplanned)
+    return lines
+
+
+def render_board(board: dict[str, Any]) -> list[str]:
+    lines = ["", f"项目 × 计划 × 实际（计入投入 ~{board.get('counted_min', 0)} 分钟）："]
+    for group in board.get("groups", []):
+        note = f"（{group['note']}）" if group.get("note") else ""
+        signals = " ".join(f"{signal['level']}{signal['text']}" for signal in group["signals"])
+        lines.append(f"- {group['project']}{note} | ~{group['minutes']} 分钟 · {group['share_pct']}% | {signals}")
+        for row in group["rows"]:
+            lines.append(f"  - {row['item']} | {row['plan']} | ~{row['minutes']} 分钟 | {' / '.join(row['slots']) or '—'}")
     return lines
