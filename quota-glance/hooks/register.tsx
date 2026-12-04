@@ -25,14 +25,22 @@ const COL_PCT = 4
 const COL_TIME = 11 // 2 格间距 + "2天15小时"
 const COL_REFRESH = 5 // "↻ 4m"
 const WIDE = COL_LABEL + COL_PCT + COL_TIME + COL_REFRESH
+/** 浮动一行的宽度："5h 94% 1:03 · 周 51% 2天15小时 · ↻ 3m" 加边框内距 */
+const FLOAT = 42
 
 /** 标准三色（Tailwind 600 档：浅色、深色背景下文字都清楚） */
 const GREEN = '#16A34A'
 const AMBER = '#D97706'
 const RED = '#DC2626'
 
-/** 最近一次绘制时，输入框旁是否放得下两行组件；放不下就改用状态栏一行 */
-let isWide = false
+/**
+ * 最近一次绘制选的模式：
+ * - wide   输入框右侧两行组件
+ * - float  右侧放不下，一行浮在输入框右上角（可点、带颜色、无前缀）
+ * - status 连浮动位置都没有（终端非全屏等），退回状态栏文字
+ */
+type Mode = 'wide' | 'float' | 'status'
+let mode: Mode = 'status'
 
 function color(pct: number): string {
   return pct >= 90 ? RED : pct >= 70 ? AMBER : GREEN
@@ -75,7 +83,7 @@ function oneLine(limits: Limit[], now: number, nextAt: number, isBusy: boolean):
 
 /** 窄窗口 / 无右侧位置时，把一行写进状态栏；宽窗口时清掉 */
 async function paintStatus($: EngineInterface) {
-  if (isWide) {
+  if (mode !== 'status') {
     $.ui.status(undefined)
     return
   }
@@ -182,14 +190,19 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // 输入框右侧：两行三列 + 刷新图标；放不下就交给状态栏
+  // 输入框右侧：放得下就两行三列；放不下就浮在输入框右上角一行；都不行才交给状态栏
   on('ui.render', { component: 'BesidePrompt' }, async ($, e, next) => {
-    const fits = e.props.maxColumns >= WIDE
-    if (fits !== isWide) {
-      isWide = fits
+    const want: Mode =
+      e.props.maxColumns >= WIDE
+        ? 'wide'
+        : e.props.floatColumns >= FLOAT && e.props.floatRows >= 1
+          ? 'float'
+          : 'status'
+    if (want !== mode) {
+      mode = want
       await paintStatus($)
     }
-    if (!fits) return next(e)
+    if (mode === 'status') return next(e)
 
     const limits = await read($, limitsAtom)
     const now = await read($, nowAtom)
@@ -199,40 +212,56 @@ export const register: Register = on => {
     const { Box, Text } = els
     // Client 只在 terminal / desktop 上有；BesidePrompt 也只在这两处出现
     const Client = 'Client' in els ? els.Client : undefined
+    const refresh = Client ? (
+      <Client key="refresh" module="./refresh.tsx" props={{ label: refreshLabel(nextAt, now, isBusy), isBusy }} />
+    ) : (
+      <Text dimColor>{refreshLabel(nextAt, now, isBusy)}</Text>
+    )
+
+    const rows = ROWS.map(({ kind, label }) => {
+      const l = limits.find(x => x.kind === kind)
+      const pct = l ? Math.round(l.percentUsed) : null
+      return { kind, label, pct, left: l ? until(kind, l.resetsAt, now) : '' }
+    })
+    const pctText = (pct: number | null) =>
+      pct === null ? <Text dimColor>—</Text> : <Text bold color={color(pct)}>{`${pct}%`}</Text>
+
+    if (mode === 'float') {
+      // 宽 0 的格子不占输入框旁的位置；一行浮在输入框上沿右侧，带细边框遮住背后的对话
+      return (
+        <Box width={0}>
+          <Box position="absolute" anchor="above" right={0} borderStyle="round" borderDimColor paddingX={1} flexDirection="row" gap={1}>
+            {rows.map((r, i) => (
+              <Box key={r.kind} flexDirection="row" gap={1}>
+                {i > 0 ? <Text dimColor>·</Text> : null}
+                <Text dimColor>{r.label}</Text>
+                {pctText(r.pct)}
+                {r.left ? <Text dimColor>{r.left}</Text> : null}
+              </Box>
+            ))}
+            <Text dimColor>·</Text>
+            {refresh}
+          </Box>
+        </Box>
+      )
+    }
 
     return (
       <Box flexDirection="column">
-        {ROWS.map(({ kind, label }, i) => {
-          const l = limits.find(x => x.kind === kind)
-          const pct = l ? Math.round(l.percentUsed) : null
-          const left = l ? until(kind, l.resetsAt, now) : ''
-          return (
-            <Box key={kind} flexDirection="row">
-              <Box width={COL_LABEL}>
-                <Text dimColor>{label}</Text>
-              </Box>
-              <Box width={COL_PCT} justifyContent="flex-end">
-                {pct === null ? (
-                  <Text dimColor>—</Text>
-                ) : (
-                  <Text bold color={color(pct)}>{`${pct}%`}</Text>
-                )}
-              </Box>
-              <Box width={COL_TIME} paddingLeft={2}>
-                <Text dimColor>{left}</Text>
-              </Box>
-              <Box width={COL_REFRESH}>
-                {i === 0 && Client ? (
-                  <Client
-                    key="refresh"
-                    module="./refresh.tsx"
-                    props={{ label: refreshLabel(nextAt, now, isBusy), isBusy }}
-                  />
-                ) : null}
-              </Box>
+        {rows.map((r, i) => (
+          <Box key={r.kind} flexDirection="row">
+            <Box width={COL_LABEL}>
+              <Text dimColor>{r.label}</Text>
             </Box>
-          )
-        })}
+            <Box width={COL_PCT} justifyContent="flex-end">
+              {pctText(r.pct)}
+            </Box>
+            <Box width={COL_TIME} paddingLeft={2}>
+              <Text dimColor>{r.left}</Text>
+            </Box>
+            <Box width={COL_REFRESH}>{i === 0 ? refresh : null}</Box>
+          </Box>
+        ))}
       </Box>
     )
   })

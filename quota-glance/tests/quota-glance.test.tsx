@@ -1,11 +1,11 @@
 import { expect, test } from 'claude-code/testing'
 
-const SITE = (maxColumns: number) =>
+const SITE = (maxColumns: number, floatColumns = 0, floatRows = 0) =>
   ({
     plugin: 'quota-glance',
     surface: 'desktop',
     component: 'BesidePrompt',
-    props: { maxColumns, floatRows: 0, floatColumns: 0, isWorking: false, view: {} },
+    props: { maxColumns, floatRows, floatColumns, isWorking: false, view: {} },
   }) as const
 
 // 固定时钟，倒计时才可断言
@@ -53,7 +53,7 @@ test('宽窗口：两行三列，颜色按阈值，带可点的刷新图标', as
   await ui.unmount()
 })
 
-test('窄窗口：不画组件，改写状态栏一行（带彩色圆点）', async ($, on) => {
+test('没有浮动位置：退回状态栏一行（带彩色圆点）', async ($, on) => {
   const lines: (string | undefined)[] = []
   mockUsage(on, [], lines)
 
@@ -64,5 +64,26 @@ test('窄窗口：不画组件，改写状态栏一行（带彩色圆点）', as
   expect(last).toContain('🟢 5h 68% 1:43')
   expect(last).toContain('🔴 周 92% 2天15小时')
   expect(last).toContain('↻')
+  await ui.unmount()
+})
+
+test('窄窗口：一行浮在输入框右上角，可点刷新，不写状态栏', async ($, on) => {
+  const calls: string[] = []
+  const lines: (string | undefined)[] = []
+  mockUsage(on, calls, lines)
+
+  const ui = await $.ui.mount(SITE(12, 120, 20) as any)
+  await (ui as any).post({ type: 'refresh' }, { in: 'refresh' })
+  expect(calls.length).toBe(1)
+
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('"position":"absolute"')
+  expect(drawn).toContain('"anchor":"above"')
+  expect(drawn).toContain('"68%"')
+  expect(drawn).toContain('#DC2626')
+  expect(drawn).toContain('hooks/refresh.tsx')
+  expect(drawn).not.toContain('🟢')
+  // 浮动模式下状态栏被清空，不会出现插件名前缀那一行
+  expect(lines.filter(Boolean)).toEqual([])
   await ui.unmount()
 })
