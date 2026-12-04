@@ -14,6 +14,7 @@
 | `media` | ✓ | ✓ | 共享 12 个创作 Skill；Claude 命令为薄入口 |
 | `goal-creator` | ✓ | — | 依赖 Claude `/goal` evaluator |
 | `claude-notify` | ✓ | — | 依赖 Claude hooks |
+| `quota-glance` | ✓ | — | Claude hooks 模块（mod）：`$.session` 额度 + 输入框旁 UI |
 
 ## 修改规则
 

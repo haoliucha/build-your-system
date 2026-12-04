@@ -14,6 +14,7 @@
 | `media/` | Claude + Codex | 1.1.1 | 共享选题、Hook、结构、逐字稿、标题与发布工作流；Claude 命令为薄入口 |
 | `goal-creator/` | Claude-only | 0.1.0 | 依赖 Claude `/goal` evaluator |
 | `claude-notify/` | Claude-only | 1.0.0 | 依赖 Claude hooks |
+| `quota-glance/` | Claude-only | 0.1.0 | 输入框旁常驻显示 5 小时 / 每周额度与重置倒计时，自动 + 手动刷新；见 [quota-glance/README.md](quota-glance/README.md) |
 
 ## 安装插件
 
@@ -55,7 +56,8 @@ build-your-system/
 ├── x/                  # 双宿主共享 x-unfollow、x-image、x-follow
 ├── media/              # 双宿主；Claude 命令为薄入口
 ├── goal-creator/       # Claude-only
-└── claude-notify/      # Claude-only
+├── claude-notify/      # Claude-only
+└── quota-glance/       # Claude-only，hooks 模块（mod）
 ```
 
 历史设计与迁移记录保留在 `docs/superpowers/`，不作为当前安装路径。

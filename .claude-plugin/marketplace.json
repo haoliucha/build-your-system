@@ -61,6 +61,14 @@
       "version": "4.1.5",
       "category": "productivity",
       "homepage": "https://github.com/haoliucha/build-your-system/tree/main/x"
+    },
+    {
+      "name": "quota-glance",
+      "source": "./quota-glance",
+      "description": "一眼看清 Claude 订阅额度 - 输入框旁常驻显示 5 小时 / 每周用量与重置倒计时，颜色即警报（绿/橙/红）；每 5 分钟自动刷新、点 ↻ 或 /usage-refresh 手动刷新；窗口窄时自动收进状态栏一行。",
+      "version": "0.1.0",
+      "category": "utilities",
+      "homepage": "https://github.com/haoliucha/build-your-system/tree/main/quota-glance"
     }
   ]
 }

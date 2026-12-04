@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="70" viewBox="0 0 720 70" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif">
+  <title>quota-glance：窄窗口时收进底部状态栏的一行（示意）</title>
+  <rect width="720" height="70" rx="14" fill="#F0F0EE"/>
+  <text x="24" y="42" font-size="15" fill="#8A8A84">quota-glance</text>
+  <text x="130" y="42" font-size="16" fill="#55554F">🟡 5h 72% 1:43  ·  🟢 周 47% 2天15小时  ·  ↻4m</text>
+</svg>

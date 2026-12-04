@@ -1,0 +1,10 @@
+{
+  "name": "quota-glance",
+  "version": "0.1.0",
+  "description": "一眼看清 Claude 订阅额度：输入框旁常驻显示 5 小时与每周用量、重置倒计时；每 5 分钟自动刷新，可一键手动刷新。窗口窄时自动收进状态栏一行。",
+  "author": { "name": "haoliucha", "url": "https://github.com/haoliucha" },
+  "homepage": "https://github.com/haoliucha/build-your-system/tree/main/quota-glance",
+  "license": "MIT",
+  "keywords": ["usage", "quota", "rate-limit", "status-line", "desktop"],
+  "types": "./types/index.d.ts"
+}

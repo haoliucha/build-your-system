@@ -15,3 +15,6 @@
 # Python
 __pycache__/
 *.py[cod]
+
+# Claude Code 为 mod 生成的类型（每次加载重写）
+**/.claude-plugin/types/
