@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
 import type { Register, EngineInterface } from 'claude-code'
 
-import type { Limit } from '../types'
+import type { Ctx, Limit } from '../types'
 
 
 const limitsAtom = atom({ plugin: 'quota-glance', key: 'limits' } as const, [] as Limit[])
 const nowAtom = atom({ plugin: 'quota-glance', key: 'now' } as const, 0)
 const nextAtAtom = atom({ plugin: 'quota-glance', key: 'nextAt' } as const, 0)
 const busyAtom = atom({ plugin: 'quota-glance', key: 'isBusy' } as const, false)
+const ctxAtom = atom({ plugin: 'quota-glance', key: 'ctx' } as const, null as Ctx | null)
 
 /** 自动拉取周期 */
 const INTERVAL = 5 * 60_000
@@ -25,8 +26,8 @@ const COL_PCT = 4
 const COL_TIME = 11 // 2 格间距 + "2天15小时"
 const COL_REFRESH = 5 // "↻ 4m"
 const WIDE = COL_LABEL + COL_PCT + COL_TIME + COL_REFRESH
-/** 浮动一行的宽度："5h 94% 1:03 · 周 51% 2天15小时 · ↻ 3m" 加边框内距 */
-const FLOAT = 42
+/** 浮动一行的宽度："5h 94% 1:03 · 周 51% 2天15小时 · ctx 42% · ↻ 3m" 加边框内距 */
+const FLOAT = 52
 
 /** 标准三色（Tailwind 600 档：浅色、深色背景下文字都清楚） */
 const GREEN = '#16A34A'
@@ -62,6 +63,26 @@ function until(kind: string, iso: string | undefined, now: number): string {
   return d > 0 ? `${d}天${h}小时` : `${h}小时`
 }
 
+/** context 已用百分比；还没有读数时为 null */
+function ctxPct(c: Ctx | null): number | null {
+  if (!c) return null
+  if (typeof c.percent === 'number') return Math.round(c.percent)
+  if (typeof c.tokens === 'number' && c.window > 0) return Math.round((c.tokens / c.window) * 100)
+  return null
+}
+
+/** 84000 → "84k"，1000000 → "1M" */
+function kTokens(n: number): string {
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`
+  return `${Math.round(n / 1000)}k`
+}
+
+/** "84k/200k"；还没有回复过时只有窗口大小，返回空 */
+function ctxDetail(c: Ctx | null): string {
+  if (!c || typeof c.tokens !== 'number' || !(c.window > 0)) return ''
+  return `${kTokens(c.tokens)}/${kTokens(c.window)}`
+}
+
 /** 距离下次自动刷新："↻ 4m"；拉取中 "↻ …" */
 function refreshLabel(nextAt: number, now: number, isBusy: boolean): string {
   if (isBusy) return '↻ …'
@@ -70,7 +91,7 @@ function refreshLabel(nextAt: number, now: number, isBusy: boolean): string {
   return `↻ ${m}m`
 }
 
-function oneLine(limits: Limit[], now: number, nextAt: number, isBusy: boolean): string {
+function oneLine(limits: Limit[], ctx: Ctx | null, now: number, nextAt: number, isBusy: boolean): string {
   const parts = ROWS.map(({ kind, label }) => {
     const l = limits.find(x => x.kind === kind)
     if (!l) return `⚪ ${label} —`
@@ -78,6 +99,8 @@ function oneLine(limits: Limit[], now: number, nextAt: number, isBusy: boolean):
     const left = until(kind, l.resetsAt, now)
     return `${dot(pct)} ${label} ${pct}%${left ? ` ${left}` : ''}`
   })
+  const p = ctxPct(ctx)
+  parts.push(p === null ? '⚪ ctx —' : `${dot(p)} ctx ${p}%`)
   return [...parts, refreshLabel(nextAt, now, isBusy).replace(' ', '')].join('  ·  ')
 }
 
@@ -91,7 +114,8 @@ async function paintStatus($: EngineInterface) {
   const now = await read($, nowAtom)
   const nextAt = await read($, nextAtAtom)
   const isBusy = await read($, busyAtom)
-  $.ui.status(oneLine(limits, now, nextAt, isBusy))
+  const ctx = await read($, ctxAtom)
+  $.ui.status(oneLine(limits, ctx, now, nextAt, isBusy))
 }
 
 async function setFresh($: EngineInterface, limits: Limit[]) {
@@ -107,6 +131,9 @@ async function pull($: EngineInterface) {
   await update($, busyAtom, () => true)
   await paintStatus($)
   try {
+    // 顺带读一次本会话 context（本地数据，不发请求）
+    const usage = await $.session.usage()
+    if (usage.context) await update($, ctxAtom, () => usage.context)
     const auth = await $.session.authorize()
     if (auth) {
       const res = await $.http.fetch(USAGE_URL, {
@@ -158,7 +185,9 @@ export const register: Register = on => {
       description: '立即刷新 5 小时 / 每周额度用量',
     })
     try {
-      const limits = (await $.session.usage()).rateLimits ?? []
+      const usage = await $.session.usage()
+      if (usage.context) await update($, ctxAtom, () => usage.context)
+      const limits = usage.rateLimits ?? []
       if (limits.length) await setFresh($, limits)
     } catch {}
     void pull($)
@@ -169,10 +198,17 @@ export const register: Register = on => {
 
   // 被动更新：每轮结束或某个窗口变动满 1 个百分点时，引擎推送
   on('session.measure', async ($, e, next) => {
+    let isDirty = false
     if (e.changed.includes('rateLimits') && e.rateLimits.length) {
       await setFresh($, e.rateLimits)
-      await paintStatus($)
+      isDirty = true
     }
+    // context 只随本会话的对话变化，跟 5 分钟轮询无关
+    if (e.changed.includes('context')) {
+      await update($, ctxAtom, () => e.context)
+      isDirty = true
+    }
+    if (isDirty) await paintStatus($)
     return next(e)
   })
 
@@ -180,7 +216,8 @@ export const register: Register = on => {
     await pull($)
     const limits = await read($, limitsAtom)
     const now = await read($, nowAtom)
-    return { text: limits.length ? `已刷新：${oneLine(limits, now, now + INTERVAL, false)}` : '暂时拿不到额度数据（API key 登录时没有订阅额度）。' }
+    const ctx = await read($, ctxAtom)
+    return { text: limits.length ? `已刷新：${oneLine(limits, ctx, now, now + INTERVAL, false)}` : '暂时拿不到额度数据（API key 登录时没有订阅额度）。' }
   })
 
   // 点击 ↻ 图标
@@ -208,6 +245,7 @@ export const register: Register = on => {
     const now = await read($, nowAtom)
     const nextAt = await read($, nextAtAtom)
     const isBusy = await read($, busyAtom)
+    const ctx = await read($, ctxAtom)
     const els = $.ui.resolve(e)
     const { Box, Text } = els
     // Client 只在 terminal / desktop 上有；BesidePrompt 也只在这两处出现
@@ -218,11 +256,13 @@ export const register: Register = on => {
       <Text dimColor>{refreshLabel(nextAt, now, isBusy)}</Text>
     )
 
-    const rows = ROWS.map(({ kind, label }) => {
+    const rows: { kind: string; label: string; pct: number | null; left: string }[] = ROWS.map(({ kind, label }) => {
       const l = limits.find(x => x.kind === kind)
       const pct = l ? Math.round(l.percentUsed) : null
       return { kind, label, pct, left: l ? until(kind, l.resetsAt, now) : '' }
     })
+    // 第三行：本会话 context；浮动一行里只放百分比，宽窗口再加 "84k/200k"
+    rows.push({ kind: 'ctx', label: 'ctx', pct: ctxPct(ctx), left: mode === 'wide' ? ctxDetail(ctx) : '' })
     const pctText = (pct: number | null) =>
       pct === null ? <Text dimColor>—</Text> : <Text bold color={color(pct)}>{`${pct}%`}</Text>
 

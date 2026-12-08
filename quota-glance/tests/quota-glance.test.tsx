@@ -22,6 +22,9 @@ function mockUsage(on: any, calls: string[] = [], lines: (string | undefined)[] 
   })
   // 测试里没有引擎：$ 上的调用由这些替身回答，形如 { value }
   on('clock.now', () => ({ value: NOW }))
+  on('session.usage', () => ({
+    value: { startedAt: NOW, context: { tokens: 84_000, window: 200_000, percent: 42 }, rateLimits: [] },
+  }))
   on('session.authorize', () => ({ value: { handle: 'h', kind: 'bearer' } }))
   on('http.fetch', (_: unknown, e: any) => {
     calls.push(e.url)
@@ -30,12 +33,12 @@ function mockUsage(on: any, calls: string[] = [], lines: (string | undefined)[] 
   return calls
 }
 
-test('宽窗口：两行三列，颜色按阈值，带可点的刷新图标', async ($, on) => {
+test('宽窗口：三行对齐，颜色按阈值，带可点的刷新图标', async ($, on) => {
   const calls = mockUsage(on)
   const ui = await $.ui.mount(SITE(40) as any)
 
-  // 还没有数据：两行都是 —
-  expect((await ui.findAll({ type: 'Text', text: '—' })).length).toBe(2)
+  // 还没有数据：三行都是 —
+  expect((await ui.findAll({ type: 'Text', text: '—' })).length).toBe(3)
 
   // 点击 ↻ → 主动拉取
   await (ui as any).post({ type: 'refresh' }, { in: 'refresh' })
@@ -50,6 +53,10 @@ test('宽窗口：两行三列，颜色按阈值，带可点的刷新图标', as
   expect(drawn).toContain('2天15小时')
   expect(drawn).toContain('hooks/refresh.tsx')
   expect(drawn).toContain('↻ 5m')
+  // 第三行：本会话 context
+  expect(drawn).toContain('"ctx"')
+  expect(drawn).toContain('"42%"')
+  expect(drawn).toContain('84k/200k')
   await ui.unmount()
 })
 
@@ -63,6 +70,7 @@ test('没有浮动位置：退回状态栏一行（带彩色圆点）', async ($
   const last = lines.filter(Boolean).at(-1) ?? ''
   expect(last).toContain('🟢 5h 68% 1:43')
   expect(last).toContain('🔴 周 92% 2天15小时')
+  expect(last).toContain('🟢 ctx 42%')
   expect(last).toContain('↻')
   await ui.unmount()
 })
@@ -82,6 +90,9 @@ test('窄窗口：一行浮在输入框右上角，可点刷新，不写状态�
   expect(drawn).toContain('"68%"')
   expect(drawn).toContain('#DC2626')
   expect(drawn).toContain('hooks/refresh.tsx')
+  expect(drawn).toContain('"ctx"')
+  expect(drawn).toContain('"42%"')
+  expect(drawn).not.toContain('84k/200k')
   expect(drawn).not.toContain('🟢')
   // 浮动模式下状态栏被清空，不会出现插件名前缀那一行
   expect(lines.filter(Boolean)).toEqual([])

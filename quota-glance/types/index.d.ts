@@ -1,6 +1,9 @@
 /** 一个额度窗口：five_hour / seven_day，已用百分比 0–100，重置时间 ISO 8601 */
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 
+/** 当前会话的 context 窗口：已用 tokens、窗口大小、已用百分比 0–100 */
+export type Ctx = { tokens?: number; window: number; percent?: number }
+
 declare module 'claude-code' {
   interface PluginState {
     'quota-glance': {
@@ -12,6 +15,8 @@ declare module 'claude-code' {
       nextAt: number
       /** 正在拉取中 */
       isBusy: boolean
+      /** 当前会话 context 窗口的占用；拿到第一份读数前为 null */
+      ctx: Ctx | null
     }
   }
 }
