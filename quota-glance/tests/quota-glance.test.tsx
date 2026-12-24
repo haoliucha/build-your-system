@@ -22,8 +22,18 @@ function mockUsage(on: any, calls: string[] = [], lines: (string | undefined)[] 
   })
   // 测试里没有引擎：$ 上的调用由这些替身回答，形如 { value }
   on('clock.now', () => ({ value: NOW }))
-  on('session.usage', () => ({
-    value: { startedAt: NOW, context: { tokens: 84_000, window: 200_000, percent: 42 }, rateLimits: [] },
+  // 模型窗口 1M、自动压缩窗口 400K：显示必须按 400K 算，跟官方 Context 面板一致
+  on('session.usage', (_: unknown, e: any) => ({
+    value: {
+      startedAt: NOW,
+      context: {
+        tokens: 277_000,
+        window: 1_000_000,
+        percent: 28,
+        ...(e.breakdown ? { breakdown: { totalTokens: 277_000, rawMaxTokens: 400_000, percentage: 69 } } : {}),
+      },
+      rateLimits: [],
+    },
   }))
   on('session.authorize', () => ({ value: { handle: 'h', kind: 'bearer' } }))
   on('http.fetch', (_: unknown, e: any) => {
@@ -55,8 +65,8 @@ test('宽窗口：三行对齐，颜色按阈值，带可点的刷新图标', as
   expect(drawn).toContain('↻ 5m')
   // 第三行：本会话 context
   expect(drawn).toContain('"ctx"')
-  expect(drawn).toContain('"42%"')
-  expect(drawn).toContain('84k/200k')
+  expect(drawn).toContain('"69%"')
+  expect(drawn).toContain('277k/400k')
   await ui.unmount()
 })
 
@@ -70,7 +80,7 @@ test('没有浮动位置：退回状态栏一行（带彩色圆点）', async ($
   const last = lines.filter(Boolean).at(-1) ?? ''
   expect(last).toContain('🟢 5h 68% 1:43')
   expect(last).toContain('🔴 周 92% 2天15小时')
-  expect(last).toContain('🟢 ctx 42%')
+  expect(last).toContain('🟢 ctx 69%')
   expect(last).toContain('↻')
   await ui.unmount()
 })
@@ -91,10 +101,26 @@ test('窄窗口：一行浮在输入框右上角，可点刷新，不写状态�
   expect(drawn).toContain('#DC2626')
   expect(drawn).toContain('hooks/refresh.tsx')
   expect(drawn).toContain('"ctx"')
-  expect(drawn).toContain('"42%"')
-  expect(drawn).not.toContain('84k/200k')
+  expect(drawn).toContain('"69%"')
+  expect(drawn).not.toContain('277k/400k')
   expect(drawn).not.toContain('🟢')
   // 浮动模式下状态栏被清空，不会出现插件名前缀那一行
   expect(lines.filter(Boolean)).toEqual([])
+  await ui.unmount()
+})
+
+test('对话推进时（session.measure）：按自动压缩窗口重算，不用事件里的模型窗口', async ($, on) => {
+  mockUsage(on)
+  on('session.measure', (_: unknown, e: any) => ({ changed: e.changed }))
+  const ui = await $.ui.mount(SITE(40) as any)
+  await ($ as any).session.measure({
+    changed: ['context'],
+    context: { tokens: 277_000, window: 1_000_000, percent: 28 },
+    rateLimits: [],
+  })
+  const drawn = JSON.stringify(await ui.drawn())
+  expect(drawn).toContain('"69%"')
+  expect(drawn).toContain('277k/400k')
+  expect(drawn).not.toContain('"28%"')
   await ui.unmount()
 })

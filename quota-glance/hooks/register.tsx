@@ -118,6 +118,20 @@ async function paintStatus($: EngineInterface) {
   $.ui.status(oneLine(limits, ctx, now, nextAt, isBusy))
 }
 
+/**
+ * 读本会话 context，口径与官方 App 的 Context 面板一致：分母是自动压缩窗口
+ * （Auto-compact at，可设置，如 400K），不是模型窗口（context.window，如 1M）。
+ * "summary" 只在本地估算，不发请求。
+ */
+async function refreshCtx($: EngineInterface) {
+  const { context } = await $.session.usage({ breakdown: 'summary' })
+  const b = context.breakdown
+  const ctx: Ctx = b && b.rawMaxTokens > 0
+    ? { tokens: b.totalTokens, window: b.rawMaxTokens, percent: Math.min(100, (b.totalTokens / b.rawMaxTokens) * 100) }
+    : { tokens: context.tokens, window: context.window, percent: context.percent }
+  await update($, ctxAtom, () => ctx)
+}
+
 async function setFresh($: EngineInterface, limits: Limit[]) {
   const now = await $.clock.now()
   await update($, limitsAtom, () => limits)
@@ -131,9 +145,8 @@ async function pull($: EngineInterface) {
   await update($, busyAtom, () => true)
   await paintStatus($)
   try {
-    // 顺带读一次本会话 context（本地数据，不发请求）
-    const usage = await $.session.usage()
-    if (usage.context) await update($, ctxAtom, () => usage.context)
+    // 顺带读一次本会话 context（本地数据，不发请求）；读不到也不影响拉额度
+    await refreshCtx($).catch(() => {})
     const auth = await $.session.authorize()
     if (auth) {
       const res = await $.http.fetch(USAGE_URL, {
@@ -186,7 +199,6 @@ export const register: Register = on => {
     })
     try {
       const usage = await $.session.usage()
-      if (usage.context) await update($, ctxAtom, () => usage.context)
       const limits = usage.rateLimits ?? []
       if (limits.length) await setFresh($, limits)
     } catch {}
@@ -203,9 +215,9 @@ export const register: Register = on => {
       await setFresh($, e.rateLimits)
       isDirty = true
     }
-    // context 只随本会话的对话变化，跟 5 分钟轮询无关
+    // context 只随本会话的对话变化，跟 5 分钟轮询无关；事件里不带压缩窗口，要另读一次
     if (e.changed.includes('context')) {
-      await update($, ctxAtom, () => e.context)
+      await refreshCtx($).catch(() => {})
       isDirty = true
     }
     if (isDirty) await paintStatus($)
