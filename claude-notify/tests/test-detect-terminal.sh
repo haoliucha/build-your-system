@@ -8,6 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")/../hooks/scripts" && pwd)"
 run_detect() {
     bash -c "
         unset TMUX TMUX_PANE ITERM_SESSION_ID VSCODE_GIT_ASKPASS_NODE TERM_PROGRAM
+        unset ORCA_AGENT_SESSION_ID ORCA_TERMINAL_HANDLE
         unset CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_HOST_SESSION_ID __CFBundleIdentifier
         source '$SCRIPT_DIR/lib/detect-terminal.sh'
         $1
@@ -98,5 +99,25 @@ echo "PASS: missing host session id falls through to unknown"
 result=$(run_detect 'export ITERM_SESSION_ID="w0t0p0:abc-def" CLAUDE_CODE_HOST_SESSION_ID=local_abc-123')
 assert_eq "$result" "iterm|abc-def|"
 echo "PASS: leaked host session id alone does not trigger desktop branch"
+
+# 17-20. Orca. These also print the Orca coordinates.
+run_orca() { run_detect "$1
+        trap 'echo \"\$orca_session_id|\$orca_terminal_handle\"' EXIT" | tr '\n' ' '; }
+
+result=$(run_orca 'export ORCA_AGENT_SESSION_ID=4be5e615-fa00-47db-abe0-1adef5706aee')
+assert_eq "$result" "orca|| 4be5e615-fa00-47db-abe0-1adef5706aee| "
+echo "PASS: orca chat"
+
+result=$(run_orca 'export ORCA_TERMINAL_HANDLE=term_abc123 ITERM_SESSION_ID="w0t0p0:abc-def"')
+assert_eq "$result" "orca|| |term_abc123 "
+echo "PASS: orca terminal wins over inherited ITERM_SESSION_ID"
+
+result=$(run_orca 'export TMUX=/tmp/x TMUX_PANE=%5 ORCA_TERMINAL_HANDLE=term_abc123; _detect_tmux_host() { echo orca; }')
+assert_eq "$result" "orca|| |term_abc123 "
+echo "PASS: tmux inside an Orca terminal"
+
+result=$(run_orca 'export TMUX=/tmp/x TMUX_PANE=%5 ORCA_TERMINAL_HANDLE=term_abc123; _detect_tmux_host() { echo iterm; }')
+assert_eq "$result" "iterm+tmux|| | "
+echo "PASS: tmux attached from iTerm ignores a leaked Orca handle"
 
 echo "ALL TESTS PASS"

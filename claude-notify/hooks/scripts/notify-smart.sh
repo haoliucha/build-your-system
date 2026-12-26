@@ -1,6 +1,6 @@
 #!/bin/bash
 # Multi-terminal smart notifier for Claude Code hooks.
-# Detects: claude-desktop, iterm+tmux, cursor+tmux, vscode+tmux, iterm, cursor,
+# Detects: claude-desktop, orca, iterm+tmux, cursor+tmux, vscode+tmux, iterm, cursor,
 # vscode, unknown.
 # Suppresses notification when target window is already focused.
 
@@ -56,6 +56,8 @@ write_session_info \
     terminal_type="$terminal_type" \
     claude_session_id="$claude_session_id" \
     desktop_session_id="$desktop_session_id" \
+    orca_session_id="$orca_session_id" \
+    orca_terminal_handle="$orca_terminal_handle" \
     tmux_session_id="$tmux_session_id" \
     tmux_session_name="$tmux_session_name" \
     tmux_window_id="$tmux_window_id" \
@@ -66,6 +68,8 @@ write_session_info \
 
 # ---- 5. Focus detection ----
 should_notify=true
+# No orca branch: Orca does not expose which chat or tab is on screen, so we notify
+# even when it is frontmost rather than guess and swallow a reminder.
 case "$terminal_type" in
     "claude-desktop")
         # The app has no AppleScript dictionary and AX queries are refused when

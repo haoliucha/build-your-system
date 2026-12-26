@@ -2,7 +2,7 @@
 
 Claude Code 在长任务结束、需要权限或问问题时，给你一条 macOS 通知；点一下，焦点回到那个 Claude 所在的终端、标签、tmux pane。
 
-> 主要支持 Claude 桌面版（Code 标签页）、iTerm2（含 tmux）、Cursor、Visual Studio Code。
+> 主要支持 Claude 桌面版（Code 标签页）、Orca、iTerm2（含 tmux）、Cursor、Visual Studio Code。
 
 ## 它做什么
 
@@ -84,6 +84,7 @@ brew install terminal-notifier
 | Cursor                    | 当前 frontmost app + 前窗口标题含项目名      | window 级（含项目名的窗口）                      |
 | Visual Studio Code        | 同上                                        | window 级                                       |
 | Claude 桌面版（Code 标签页）| Claude 前台 + App 记录的当前会话就是本会话   | `claude://` 深链精确到 session（gate 未开时退回 app 级）|
+| Orca                      | 不检测，总是通知（Orca 不对外暴露当前显示的是哪个聊天） | Bot 聊天、终端精确到标签页；工作区聊天到工作区级 |
 | 其他                      | 不支持                                      | 报错 "终端类型未知"                              |
 
 `iTerm2 + tmux` 是这个插件的主力路径——精确到 pane 级 + 边框闪烁视觉反馈。其他 +tmux 路径只能到 IDE window 级（IDE 不像 iTerm 那样把集成终端的 PTY 树暴露给 AppleScript），但 tmux 层的 select-pane 仍会执行，所以用户打开 IDE 集成终端时看到的就是正确的 pane。
@@ -134,6 +135,18 @@ brew install terminal-notifier
 插件读 App 的 GrowthBook 缓存（`~/Library/Application Support/Claude/fcache`）判断 gate 开没开，**开着就用官方那条，没开就用内部那条**。gate 哪天灰度到你，行为自动切换，不用改代码。缓存读不懂就当没开——退回今天能用的那条。
 
 为什么是"只发一条"而不是"两条都发"：App 的 `open-url` 处理器在窗口还没起来时，把待处理的 URL 存在**一个**变量里，第二条会**覆盖**第一条，而不是给它加一层保险。冷启动时先发能用的、再发被 gate 拦住的，结果是只有被拦住的那条被重放——两条一起发比只发一条更糟。
+
+### Orca
+
+识别靠 Orca 注入的环境变量：聊天有 `ORCA_AGENT_SESSION_ID`，终端有 `ORCA_TERMINAL_HANDLE`。跳转全部走公开的 `orca` CLI（找不到时用 App 包里自带的那份）：
+
+| 会话类型 | 命令 | 粒度 |
+|---|---|---|
+| Bot 聊天 | `orca bot chats open <id> --bot <bot> --focus` | 精确到聊天 |
+| 终端 | `orca terminal switch --terminal <handle>` | 精确到终端标签 |
+| 工作区聊天 | `orca worktree activate --worktree id:<id>` | 工作区；同一工作区开了多个聊天时，停在它上次显示的那个 |
+
+都失败时只把 Orca 带到前台，并在日志里留一条 WARN。
 
 ### 落地确认
 
@@ -207,6 +220,7 @@ bash <插件根目录>/claude-notify/tests/run-all.sh
 | 脚本版本过旧     | session-info 文件的 `schema_version` 大于本脚本支持的版本           |
 | 无最近通知       | session-info 文件不存在                                            |
 | 终端类型未知     | notify 时无法识别终端环境                                          |
+| Orca 未响应      | 打不开 Orca（可能未安装）                                          |
 | Claude 桌面版未响应 | `open` 打不开 `claude://` 深链（桌面版可能未安装）                 |
 
 每条错误都对应 `jump-to-claude.sh` 里一个具体的检查点，你能通过日志 grep `[ERROR]` 找到根因。
@@ -233,6 +247,7 @@ bash <插件根目录>/claude-notify/tests/run-all.sh
 - 桌面版跳转用的 `/epitaxy` 是 App 的内部路由。它没有 gate，且与 App 自己的通知点击走同一条 dispatch，但毕竟不是对外承诺的接口——被改名时跳转会确认失败并退到 app 级（App 历史上已经把它从 `/claude-code-desktop` 改名过一次）。
 - 桌面版的焦点检测只比较 Code 会话之间的 `lastFocusedAt`。用户切到聊天或 Cowork 标签时无法区分，可能被误判成"正在看这个会话"而静音。
 - 桌面版的焦点检测和 auto 策略读的是 App 私有的存储与配置（`claude-code-sessions/*/*/local_*.json` 和 `config.json`）。App 升级改格式后读不到，会退回保守默认——当作原生通知开着（静音）、当作没聚焦（照发）——不会崩，但功能会退化。
+- Orca 的工作区聊天只能跳到工作区级：CLI 没有公开"切到某个聊天"的命令，内部的 `agentSession.reveal` 需要 App 的私有令牌，插件不去读它。
 - tmux host 自动识别依赖 `lsof + ps` 走进程链。极少数情况（自定义 shell、复杂 nested 容器）下可能识别不出 host，会 fallback 到 `iterm+tmux`——这时 Cursor/VS Code 用户会看到"iTerm 未找到"错误，需要手动确认 host 环境。
 
 ## License

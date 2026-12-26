@@ -11,9 +11,11 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/lib/log.sh"
 source "$SCRIPT_DIR/lib/session-info.sh"
 source "$SCRIPT_DIR/lib/desktop.sh"
+source "$SCRIPT_DIR/lib/orca.sh"
 
 # Initialize all expected vars so read_session_info populating subset is safe.
 terminal_type="" claude_session_id="" desktop_session_id=""
+orca_session_id="" orca_terminal_handle=""
 tmux_session_id="" tmux_session_name=""
 tmux_window_id="" tmux_pane_id=""
 project_name="" claude_cwd=""
@@ -37,8 +39,14 @@ esac
 
 log INFO "jump: terminal_type=$terminal_type project=$project_name"
 
-# Dismiss the clicked notification
-terminal-notifier -remove "claude-code" 2>/dev/null
+# Dismiss the clicked notification. In the background with a kill timer, because
+# terminal-notifier occasionally hangs here and must not hold up the jump.
+(
+    terminal-notifier -remove "claude-code" &
+    remove_pid=$!
+    sleep 3
+    kill "$remove_pid"
+) >/dev/null 2>&1 &
 
 case "$terminal_type" in
 
@@ -131,6 +139,25 @@ case "$terminal_type" in
         else
             open -b com.anthropic.claudefordesktop 2>/dev/null
             log WARN "jump: $jump_via did not land within ${wait_budget}s, fell back to app-level focus (session=$desktop_session_id)$(desktop_log_hint "$log_offset")"
+        fi
+        ;;
+
+    "orca")
+        # Bring the app forward first so the keypress feels instant, then navigate.
+        if ! open -b "$ORCA_BUNDLE_ID" 2>/dev/null; then
+            notify_error "Orca 未响应" "无法打开 Orca，可能未安装"
+            exit 1
+        fi
+        # A cold start needs a moment before the CLI can reach the app.
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+            orca_ready && break
+            sleep 1
+        done
+        landed=$(orca_reveal "$orca_session_id" "$orca_terminal_handle" "$claude_cwd")
+        if [ "$landed" = "app" ]; then
+            log WARN "jump: orca could not navigate, app-level focus only (chat=$orca_session_id terminal=$orca_terminal_handle)"
+        else
+            log INFO "jump: orca complete ($landed, chat=$orca_session_id terminal=$orca_terminal_handle)"
         fi
         ;;
 

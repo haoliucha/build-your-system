@@ -1,6 +1,7 @@
 #!/bin/bash
 # Terminal-type detection from environment variables.
-# Sets globals: terminal_type, claude_session_id, desktop_session_id
+# Sets globals: terminal_type, claude_session_id, desktop_session_id,
+#               orca_session_id, orca_terminal_handle
 #
 # The Claude desktop app (Code tab) is checked first: it is the most specific
 # signal (entrypoint/bundle id AND a well-formed host session id) and it sets
@@ -8,7 +9,7 @@
 # shadow them.
 #
 # When inside tmux, the script additionally walks the tmux client's
-# process ancestry to identify the host GUI app (iTerm2 / Cursor / VS Code)
+# process ancestry to identify the host GUI app (iTerm2 / Cursor / VS Code / Orca)
 # so we can pick the right jump path. Without this, a tmux session hosted
 # inside Cursor's integrated terminal would be misclassified as iterm+tmux
 # and the jump would fail to find an iTerm session.
@@ -17,9 +18,15 @@ detect_terminal() {
     terminal_type=""
     claude_session_id=""
     desktop_session_id=""
+    orca_session_id=""
+    orca_terminal_handle=""
 
     if _detect_claude_desktop; then
         terminal_type="claude-desktop"
+    elif [ -n "$ORCA_AGENT_SESSION_ID" ]; then
+        # An Orca chat: no tty and no terminal variables, only Orca's own chat id.
+        terminal_type="orca"
+        orca_session_id="$ORCA_AGENT_SESSION_ID"
     elif [ -n "$TMUX" ] && [ -n "$TMUX_PANE" ]; then
         local host
         host=$(_detect_tmux_host)
@@ -27,8 +34,13 @@ detect_terminal() {
             cursor)  terminal_type="cursor+tmux" ;;
             vscode)  terminal_type="vscode+tmux" ;;
             iterm)   terminal_type="iterm+tmux" ;;
+            orca)    terminal_type="orca"; orca_terminal_handle="$ORCA_TERMINAL_HANDLE" ;;
             *)       terminal_type="iterm+tmux" ;;  # fallback: assume iTerm
         esac
+    elif [ -n "$ORCA_TERMINAL_HANDLE" ]; then
+        # Ahead of iTerm: an Orca started from an iTerm shell inherits ITERM_SESSION_ID.
+        terminal_type="orca"
+        orca_terminal_handle="$ORCA_TERMINAL_HANDLE"
     elif [ -n "$ITERM_SESSION_ID" ]; then
         terminal_type="iterm"
         claude_session_id="${ITERM_SESSION_ID##*:}"
@@ -63,7 +75,7 @@ _detect_claude_desktop() {
 
 # Identify the GUI app hosting the current tmux session by walking the
 # parent process tree from the tmux client's tty up to a known terminal app.
-# Output: "iterm" | "cursor" | "vscode" | "" (if undetermined)
+# Output: "iterm" | "cursor" | "vscode" | "orca" | "" (if undetermined)
 #
 # Requires: tmux, lsof, ps
 _detect_tmux_host() {
@@ -86,6 +98,10 @@ _detect_tmux_host() {
     while [ -n "$pid" ] && [ "$pid" != "1" ] && [ "$depth" -lt 20 ]; do
         cmd=$(ps -p "$pid" -o comm= 2>/dev/null)
         case "$cmd" in
+            */Orca.app/* | *"/Orca Agents.app/"*)
+                echo "orca"
+                return 0
+                ;;
             *iTerm*)
                 echo "iterm"
                 return 0
